@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hammerfall Curling</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #eaf3fb;
+    --muted: #9db8cf;
+    --gold: #f2b705;
+    --panel: rgba(16, 42, 68, 0.96);
+    --border: #2c4d6e;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: #081a2c;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink);
+  }
+  #stage {
+    position: relative;
+    width: min(100vw, calc(100vh * 16 / 9));
+    margin: 0 auto;
+  }
+  #gameCanvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #menuOverlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    background: rgba(5, 16, 28, 0.45);
+    overflow-y: auto;
+  }
+  #menuOverlay.visible { display: flex; }
+  .menuCard {
+    width: min(680px, 100%);
+    max-height: 100%;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 2px solid var(--gold);
+    border-radius: 18px;
+    padding: 20px 26px 22px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+    text-align: center;
+  }
+  .menuCard h1 {
+    margin: 0;
+    font-size: clamp(26px, 5.2vw, 42px);
+    letter-spacing: 0.04em;
+    line-height: 1.05;
+  }
+  .menuCard h1 .gold { color: var(--gold); }
+  .tagline {
+    margin: 6px 0 14px;
+    color: var(--muted);
+    font-size: clamp(12px, 2vw, 15px);
+  }
+  .menuSection { margin: 12px 0; text-align: left; }
+  .menuSection h2 {
+    margin: 0 0 7px;
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--gold);
+  }
+  .choiceRow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .choiceRow button {
+    flex: 1 1 auto;
+    appearance: none;
+    border: 1.5px solid var(--border);
+    background: rgba(8, 24, 40, 0.8);
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 9px 10px;
+    font: 700 14px system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .choiceRow button:hover { border-color: var(--gold); }
+  .choiceRow button.selected {
+    border-color: var(--gold);
+    background: rgba(242, 183, 5, 0.22);
+    color: var(--gold);
+  }
+  #difficultyDescription {
+    margin: 8px 2px 0;
+    min-height: 34px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .toggleRow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13.5px;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .toggleRow input { width: 17px; height: 17px; accent-color: var(--gold); }
+  #startButton {
+    margin-top: 14px;
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-radius: 13px;
+    padding: 15px 18px;
+    background: var(--gold);
+    color: #231a00;
+    font: 800 20px system-ui, sans-serif;
+    cursor: pointer;
+  }
+  #startButton:hover { filter: brightness(1.07); }
+  .howTo {
+    margin: 13px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+    text-align: left;
+  }
+  .howTo b { color: var(--ink); }
+  @media (max-width: 520px) {
+    #stage { width: 100vw; margin-top: 16vh; }
+    #menuOverlay { position: fixed; inset: 0; align-items: flex-start; padding: 6px; }
+    .menuCard { max-height: calc(100dvh - 12px); padding: 12px 14px 14px; border-radius: 14px; }
+    .menuCard h1 { font-size: 24px; }
+    .tagline { margin-bottom: 8px; font-size: 12px; }
+    .menuSection { margin: 8px 0; }
+    .choiceRow button { padding: 7px 6px; font-size: 12.5px; }
+    #difficultyDescription { min-height: 0; font-size: 12px; }
+    #startButton { padding: 12px; font-size: 17px; margin-top: 10px; }
+    .howTo { display: none; }
+  }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="gameCanvas" width="1280" height="720" aria-label="Hammerfall Curling game canvas"></canvas>
+
+  <section id="menuOverlay" class="visible" aria-label="Match setup">
+    <div class="menuCard">
+      <h1>HAMMERFALL <span class="gold">CURLING</span></h1>
+      <p class="tagline">You are Red. Out-draw, out-hit and out-think the Yellow skip — last stone wins ends.</p>
+
+      <div class="menuSection">
+        <h2>Opponent</h2>
+        <div class="choiceRow" role="group" aria-label="Difficulty">
+          <button type="button" data-difficulty="club">Club</button>
+          <button type="button" data-difficulty="pro" class="selected">Pro</button>
+          <button type="button" data-difficulty="championship">Championship</button>
+        </div>
+        <p id="difficultyDescription"></p>
+      </div>
+
+      <div class="menuSection">
+        <h2>Ends</h2>
+        <div class="choiceRow" role="group" aria-label="Number of ends">
+          <button type="button" data-ends="2">2 ends</button>
+          <button type="button" data-ends="4" class="selected">4 ends</button>
+          <button type="button" data-ends="6">6 ends</button>
+          <button type="button" data-ends="8">8 ends</button>
+        </div>
+      </div>
+
+      <div class="menuSection">
+        <h2>First hammer</h2>
+        <div class="choiceRow" role="group" aria-label="First hammer">
+          <button type="button" data-hammer="you">You</button>
+          <button type="button" data-hammer="random" class="selected">Random</button>
+          <button type="button" data-hammer="ai">Yellow</button>
+        </div>
+      </div>
+
+      <div class="menuSection">
+        <label class="toggleRow">
+          <input type="checkbox" id="freeGuardToggle" checked>
+          Free guard zone — first five stones cannot remove a guard
+        </label>
+      </div>
+
+      <button type="button" id="startButton">Start Match</button>
+
+      <p class="howTo">
+        <b>Aim</b> with the mouse, <b>hold</b> mouse or Space to charge weight, <b>release</b> to deliver.
+        <b>Q / E</b> sets the handle — the stone curls harder as it slows.
+        While your stone slides, <b>hold and drag</b> in front of it to sweep: sweeping carries it farther and holds the line.
+        Arrows fine-tune aim and weight, Enter delivers, M mutes, P pauses.
+        Closest stone to the button scores; blank ends keep the hammer; ties go to an extra end.
+      </p>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
