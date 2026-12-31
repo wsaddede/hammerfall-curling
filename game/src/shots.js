@@ -73,8 +73,9 @@ function buildCoverScene() {
     sweepTrail: curvedTrailPoints(520, 262, 872, 222, -26, 34),
     highlightSerials: [],
     velocityLines: [],
+    impactEffects: [],
     showCloseUp: true,
-    commentary: 'Tied match, hammer with Red, and a guard on the centre line.',
+    commentary: 'Aurora over the arena, tied match, hammer with Red.',
   };
 }
 
@@ -120,6 +121,7 @@ function buildSweepScene() {
     sweepTrail: curvedTrailPoints(430, 232, 692, 226, 12, 30),
     highlightSerials: [],
     velocityLines: [],
+    impactEffects: [],
     showCloseUp: true,
     commentary: 'The brush is down early — this draw needs every metre.',
   };
@@ -180,7 +182,15 @@ function buildTakeoutScene() {
       { x1: 1002, y1: 282, x2: 972, y2: 228 },
       { x1: 1024, y1: 288, x2: 1000, y2: 232 },
       { x1: 1044, y1: 296, x2: 1026, y2: 238 },
+      { x1: 940, y1: 244, x2: 884, y2: 226 },
+      { x1: 946, y1: 268, x2: 892, y2: 258 },
     ],
+    // Frozen at peak impact: shockwave and ice chips mid-bloom.
+    impactEffects: [
+      { x: 990, y: 282, age: 0.34, life: 0.85, power: 1.45, seed: 4242 },
+    ],
+    freezeFrame: true,
+    freezeLabel: 'TAKEOUT',
     showCloseUp: true,
     commentary: 'Full weight, dead centre — that is how you clear a house.',
   };

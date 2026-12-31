@@ -79,6 +79,10 @@ const game = {
   tacticLabel: '',
   highlightSerials: [],
   velocityLines: [],
+  impactEffects: [],
+  freezeTimer: 0,
+  freezeLabel: '',
+  hitstopUsedThisShot: false,
   scorePanel: null,
   settlement: null,
   showCloseUp: true,
@@ -128,6 +132,8 @@ function beginEnd() {
   game.stones = [];
   game.highlightSerials = [];
   game.velocityLines = [];
+  game.impactEffects = [];
+  game.freezeTimer = 0;
   game.sweepTrail = [];
   game.scorePanel = null;
   game.showCloseUp = true;
@@ -182,6 +188,8 @@ function deliverCurrentStone(teamId, angleRadians, releaseSpeed, spin, shotLabel
   game.deliveredStone = stone;
   registerStoneDelivered(game.match, teamId);
   game.phase = 'sliding';
+  game.hitstopUsedThisShot = false;
+  game.freezeTimer = 0;
   game.brush.active = false;
   game.brush.stamina = 1;
   game.brush.team = teamId;
@@ -362,6 +370,14 @@ function updateSlidingPhase(dt) {
   const delivered = game.deliveredStone;
   updateBrushState(dt, delivered);
 
+  // Heavy-hit freeze: hold the simulation for a cinematic beat while
+  // the impact effect blooms. Input and timers keep running, and the
+  // physics state is untouched, so the shot resolves identically.
+  if (game.freezeTimer > 0) {
+    game.freezeTimer = Math.max(0, game.freezeTimer - dt);
+    return;
+  }
+
   game.accumulator += dt;
   const step = 1 / 240;
   let guard = 0;
@@ -372,6 +388,26 @@ function updateSlidingPhase(dt) {
       if (event.type === 'collision') {
         audio.playCollisionClack(event.impactSpeed);
         if (event.impactSpeed > 190) broadcast.excitement = Math.min(1, broadcast.excitement + 0.12);
+        if (event.impactSpeed > 105) {
+          game.impactEffects.push({
+            x: event.x,
+            y: event.y,
+            age: 0,
+            life: 0.85,
+            power: Math.min(1.5, 0.55 + event.impactSpeed / 260),
+            seed: Math.floor(event.x * 13 + event.y * 7 + game.timeSeconds * 100),
+          });
+          if (game.impactEffects.length > 6) game.impactEffects.shift();
+        }
+        // Real-play hitstop is a 0.06s tick on the first heavy
+        // collision of the shot only; the long cinematic freeze
+        // lives in the screenshot scene, not in the player's hands.
+        if (event.impactSpeed > 215 && !game.hitstopUsedThisShot) {
+          game.hitstopUsedThisShot = true;
+          game.freezeTimer = 0.06;
+          game.freezeLabel =
+            event.strikerTeam !== event.struckTeam ? 'TAKEOUT' : 'BIG HIT';
+        }
       }
     }
     game.accumulator -= step;
@@ -484,6 +520,9 @@ function buildViewState() {
     stamina: game.brush.stamina,
     highlightSerials: game.highlightSerials,
     velocityLines: game.velocityLines,
+    impactEffects: game.impactEffects,
+    freezeFrame: game.freezeTimer > 0 || game.shotFreeze === true,
+    freezeLabel: game.freezeLabel,
     scorePanel: game.scorePanel,
     settlement: game.settlement,
     showCloseUp: game.showCloseUp,
@@ -494,6 +533,10 @@ function updateGame(dt) {
   game.timeSeconds += dt;
   broadcast.updateBroadcastClock(dt);
   if (game.paused) return;
+  if (game.phase !== 'shot') {
+    for (const effect of game.impactEffects) effect.age += dt;
+    game.impactEffects = game.impactEffects.filter((effect) => effect.age < effect.life);
+  }
 
   switch (game.phase) {
     case 'charging': {
@@ -727,6 +770,9 @@ function applyShotScene(shotName) {
   game.sweepTrail = scene.sweepTrail || [];
   game.highlightSerials = scene.highlightSerials || [];
   game.velocityLines = scene.velocityLines || [];
+  game.impactEffects = scene.impactEffects || [];
+  game.shotFreeze = scene.freezeFrame === true;
+  game.freezeLabel = scene.freezeLabel || '';
   game.scorePanel = scene.scorePanel || null;
   game.showCloseUp = scene.showCloseUp !== false;
   game.currentTeam = 'red';

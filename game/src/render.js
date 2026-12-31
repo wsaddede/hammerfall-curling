@@ -120,13 +120,16 @@ function drawText(ctx, text, x, y, options = {}) {
 
 export function drawGameFrame(ctx, view) {
   ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  // Aurora night over the arena: deep polar sky, not a plain navy page.
   const background = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-  background.addColorStop(0, '#102a44');
-  background.addColorStop(0.55, PALETTE.pageBackground);
-  background.addColorStop(1, '#081a2c');
+  background.addColorStop(0, '#04101f');
+  background.addColorStop(0.42, '#0a2742');
+  background.addColorStop(0.72, '#0d3350');
+  background.addColorStop(1, '#051626');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
+  drawAuroraSky(ctx, view.timeSeconds);
   drawArenaGlow(ctx, view.timeSeconds);
   drawTopBar(ctx, view);
   drawBannerStrip(ctx, view);
@@ -136,7 +139,9 @@ export function drawGameFrame(ctx, view) {
   if (view.aim && view.aim.visible) drawAimPrediction(ctx, view);
   drawVelocityLines(ctx, view.velocityLines);
   drawAllStones(ctx, view);
+  drawImpactEffects(ctx, view.impactEffects);
   if (view.brush && view.brush.active) drawSweepingBrush(ctx, view);
+  if (view.freezeFrame) drawFreezeFrame(ctx, view);
   drawBottomPanels(ctx, view);
   if (view.scorePanel) drawScorePanel(ctx, view);
   if (view.settlement) drawSettlementPanel(ctx, view);
@@ -146,14 +151,71 @@ export function drawGameFrame(ctx, view) {
 function drawArenaGlow(ctx, timeSeconds) {
   const pulse = 0.5 + Math.sin(timeSeconds * 0.7) * 0.08;
   const glow = ctx.createRadialGradient(962, 300, 60, 962, 300, 560);
-  glow.addColorStop(0, `rgba(120, 190, 240, ${0.16 * pulse + 0.08})`);
-  glow.addColorStop(1, 'rgba(120, 190, 240, 0)');
+  glow.addColorStop(0, `rgba(94, 234, 212, ${0.14 * pulse + 0.07})`);
+  glow.addColorStop(0.55, `rgba(56, 189, 248, ${0.08 * pulse})`);
+  glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 }
 
+// Three slow aurora curtains plus a fixed star field. The ribbons are
+// drawn as stacked translucent sine bands so the colour falls off like
+// real northern lights, and they drift gently with time.
+const AURORA_STARS = (() => {
+  const rng = seededRandom(20270101);
+  const stars = [];
+  for (let i = 0; i < 150; i += 1) {
+    stars.push({
+      x: rng() * CANVAS_WIDTH,
+      y: rng() * 540,
+      radius: 0.6 + rng() * 1.5,
+      alpha: 0.25 + rng() * 0.65,
+      twinkle: rng() * Math.PI * 2,
+    });
+  }
+  return stars;
+})();
+
+function drawAuroraSky(ctx, timeSeconds) {
+  ctx.save();
+  for (const star of AURORA_STARS) {
+    const twinkle = 0.72 + Math.sin(timeSeconds * 1.7 + star.twinkle) * 0.28;
+    ctx.beginPath();
+    ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(226, 246, 255, ${star.alpha * twinkle})`;
+    ctx.fill();
+  }
+  const curtains = [
+    { baseY: 18, amplitude: 52, drift: 0.11, hue: '52, 255, 178', strength: 0.55 },
+    { baseY: 72, amplitude: 64, drift: -0.07, hue: '45, 212, 191', strength: 0.44 },
+    { baseY: 126, amplitude: 46, drift: 0.05, hue: '167, 139, 250', strength: 0.38 },
+    { baseY: 470, amplitude: 38, drift: -0.04, hue: '52, 255, 178', strength: 0.26 },
+  ];
+  ctx.globalCompositeOperation = 'lighter';
+  for (const curtain of curtains) {
+    for (let band = 0; band < 7; band += 1) {
+      const fade = (1 - band / 7) * curtain.strength;
+      ctx.beginPath();
+      for (let x = -40; x <= CANVAS_WIDTH + 40; x += 32) {
+        const wave =
+          Math.sin(x * 0.0042 + timeSeconds * curtain.drift * 6 + band * 0.35) *
+            curtain.amplitude +
+          Math.sin(x * 0.011 - timeSeconds * curtain.drift * 3) * 14;
+        const y = curtain.baseY + band * 13 + wave;
+        if (x === -40) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `rgba(${curtain.hue}, ${fade})`;
+      ctx.lineWidth = 15 - band * 1.4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawTopBar(ctx, view) {
-  ctx.fillStyle = 'rgba(10, 28, 46, 0.92)';
+  ctx.fillStyle = 'rgba(6, 24, 42, 0.78)';
   ctx.fillRect(0, 0, CANVAS_WIDTH, LAYOUT.topBarHeight);
   ctx.fillStyle = PALETTE.accentGold;
   ctx.fillRect(0, LAYOUT.topBarHeight - 2, CANVAS_WIDTH, 2);
@@ -277,7 +339,7 @@ export function drawHammerIcon(ctx, x, y, scale = 1) {
 // cover the board advertising or the ice markings.
 function drawBannerStrip(ctx, view) {
   const y = LAYOUT.bannerY;
-  ctx.fillStyle = 'rgba(13, 33, 54, 0.85)';
+  ctx.fillStyle = 'rgba(8, 30, 50, 0.72)';
   ctx.fillRect(0, y, CANVAS_WIDTH, LAYOUT.bannerHeight);
   if (view.bannerText) {
     const teamColor = view.bannerTeam ? TEAMS[view.bannerTeam].handleColor : PALETTE.accentTeal;
@@ -313,11 +375,59 @@ function drawIceSheet(ctx, view) {
   roundedRectPath(ctx, x, y, width, height, 12);
   ctx.clip();
 
-  const iceGradient = ctx.createLinearGradient(x, y, x, y + height);
-  iceGradient.addColorStop(0, PALETTE.iceMid);
-  iceGradient.addColorStop(0.5, PALETTE.iceLight);
-  iceGradient.addColorStop(1, PALETTE.iceShade);
+  const iceGradient = ctx.createLinearGradient(x, y, x + width, y + height);
+  iceGradient.addColorStop(0, '#cfe9f7');
+  iceGradient.addColorStop(0.38, PALETTE.iceLight);
+  iceGradient.addColorStop(0.72, '#d9f2ec');
+  iceGradient.addColorStop(1, '#bcd9ee');
   ctx.fillStyle = iceGradient;
+  ctx.fillRect(x, y, width, height);
+
+  // Aurora reflected in the polished ice: broad teal/violet sheens that
+  // sweep diagonally, strongest toward the house end.
+  const sheen = ctx.createLinearGradient(x, y + height, x + width, y);
+  sheen.addColorStop(0, 'rgba(45, 212, 191, 0)');
+  sheen.addColorStop(0.45, 'rgba(45, 212, 191, 0.11)');
+  sheen.addColorStop(0.68, 'rgba(129, 140, 248, 0.09)');
+  sheen.addColorStop(0.88, 'rgba(52, 255, 178, 0.12)');
+  sheen.addColorStop(1, 'rgba(52, 255, 178, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, width, height);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let ribbon = 0; ribbon < 4; ribbon += 1) {
+    ctx.beginPath();
+    for (let px = x; px <= x + width; px += 36) {
+      const wave = Math.sin(px * 0.006 + ribbon * 1.7 + view.timeSeconds * 0.35) * 26;
+      const py = y + 58 + ribbon * 82 + wave;
+      if (px === x) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = ribbon % 2
+      ? 'rgba(129, 140, 248, 0.07)'
+      : 'rgba(45, 255, 190, 0.08)';
+    ctx.lineWidth = 22 - ribbon * 3;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Keep the playing lane and house on a bright, readable base: the
+  // saturated aurora lives in the sky and boards, not over the target.
+  const laneWash = ctx.createLinearGradient(x, y, x, y + height);
+  laneWash.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  laneWash.addColorStop(0.5, 'rgba(255, 255, 255, 0.16)');
+  laneWash.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = laneWash;
+  ctx.fillRect(x, y, width, height);
+  const houseWash = ctx.createRadialGradient(
+    sheetToScreenX(ICE.houseCenterX), sheetToScreenY(ICE.centerY), 20,
+    sheetToScreenX(ICE.houseCenterX), sheetToScreenY(ICE.centerY),
+    ICE.houseRadius * 1.35,
+  );
+  houseWash.addColorStop(0, 'rgba(255, 255, 255, 0.20)');
+  houseWash.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = houseWash;
   ctx.fillRect(x, y, width, height);
 
   for (const patch of FROST_PATCHES) {
@@ -387,6 +497,18 @@ function drawSheetMarkings(ctx) {
 }
 
 export function drawHouseRings(ctx, centerX, centerY, scale) {
+  // The house glows like a target lit from under the ice.
+  const halo = ctx.createRadialGradient(
+    centerX, centerY, ICE.buttonRadius * scale,
+    centerX, centerY, ICE.twelveFootRadius * scale * 1.55,
+  );
+  halo.addColorStop(0, 'rgba(255, 214, 90, 0.34)');
+  halo.addColorStop(0.55, 'rgba(45, 212, 191, 0.20)');
+  halo.addColorStop(1, 'rgba(45, 212, 191, 0)');
+  ctx.beginPath();
+  ctx.arc(centerX, centerY, ICE.twelveFootRadius * scale * 1.55, 0, Math.PI * 2);
+  ctx.fillStyle = halo;
+  ctx.fill();
   const rings = [
     { radius: ICE.twelveFootRadius, color: PALETTE.houseBlue },
     { radius: ICE.eightFootRadius, color: PALETTE.houseWhite },
@@ -467,9 +589,10 @@ function drawSweepTrail(ctx, sweepTrail) {
   ctx.lineJoin = 'round';
   // Bright polished band where the brush has worked the ice.
   for (const pass of [
-    { width: 30, style: 'rgba(255, 255, 255, 0.20)' },
-    { width: 17, style: 'rgba(190, 230, 255, 0.34)' },
-    { width: 7, style: 'rgba(255, 255, 255, 0.55)' },
+    { width: 26, style: 'rgba(13, 84, 96, 0.22)' },
+    { width: 18, style: 'rgba(255, 255, 255, 0.40)' },
+    { width: 9, style: 'rgba(45, 212, 191, 0.34)' },
+    { width: 4, style: 'rgba(255, 255, 255, 0.85)' },
   ]) {
     ctx.strokeStyle = pass.style;
     ctx.lineWidth = pass.width;
@@ -514,17 +637,60 @@ function drawAimPrediction(ctx, view) {
   const hackY = sheetToScreenY(ICE.centerY);
   ctx.save();
 
-  ctx.strokeStyle = 'rgba(30, 70, 105, 0.35)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([3, 7]);
+  // Straight-line reference: where the stone would go with no handle.
+  // Drawn to the same endpoint distance as the curl prediction so the
+  // sideways bend between the two lines is the whole story.
+  const predictionPoints = aim.prediction ? aim.prediction.points : null;
+  let straightEndX = hackX + Math.cos(aim.angleRadians) * 330;
+  let straightEndY = hackY + Math.sin(aim.angleRadians) * 330;
+  if (predictionPoints && predictionPoints.length > 1) {
+    const endPoint = predictionPoints[predictionPoints.length - 1];
+    const travel = Math.hypot(
+      sheetToScreenX(endPoint.x) - hackX,
+      sheetToScreenY(endPoint.y) - hackY,
+    );
+    straightEndX = hackX + Math.cos(aim.angleRadians) * travel;
+    straightEndY = hackY + Math.sin(aim.angleRadians) * travel;
+  }
+  ctx.strokeStyle = 'rgba(30, 70, 105, 0.78)';
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([2, 7]);
   ctx.beginPath();
   ctx.moveTo(hackX, hackY);
-  ctx.lineTo(
-    hackX + Math.cos(aim.angleRadians) * 330,
-    hackY + Math.sin(aim.angleRadians) * 330,
-  );
+  ctx.lineTo(straightEndX, straightEndY);
   ctx.stroke();
   ctx.setLineDash([]);
+  if (predictionPoints && predictionPoints.length > 1 && aim.spin !== 0) {
+    ctx.beginPath();
+    ctx.arc(straightEndX, straightEndY, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(30, 70, 105, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // Labels sit on the outer side of their own line: whichever way
+    // the curl bends, CURL hugs the dashed arc and STRAIGHT hugs the
+    // dotted sight line, never swapped across the crossing.
+    const curlPoint = predictionPoints[Math.floor(predictionPoints.length * 0.62)];
+    const curlX = sheetToScreenX(curlPoint.x);
+    const curlY = sheetToScreenY(curlPoint.y);
+    const straightAtCurlY = hackY + (straightEndY - hackY) *
+      ((curlX - hackX) / Math.max(1, straightEndX - hackX));
+    const curlSide = curlY >= straightAtCurlY ? 1 : -1;
+    drawText(
+      ctx, aim.spin > 0 ? 'CURL ↻' : 'CURL ↺',
+      curlX, curlY + curlSide * 20,
+      {
+        font: '800 11px system-ui, sans-serif', align: 'center',
+        color: TEAMS[view.currentTeam || 'red'].handleColor,
+      },
+    );
+    const labelT = 0.52;
+    drawText(
+      ctx, 'STRAIGHT',
+      hackX + (straightEndX - hackX) * labelT,
+      hackY + (straightEndY - hackY) * labelT - curlSide * 16,
+      { font: '800 10px system-ui, sans-serif', align: 'center', color: 'rgba(30, 70, 105, 0.85)' },
+    );
+  }
 
   if (aim.prediction && aim.prediction.points.length > 1) {
     const teamColor = TEAMS[view.currentTeam || 'red'].handleColor;
@@ -576,15 +742,106 @@ function drawAimPrediction(ctx, view) {
 function drawVelocityLines(ctx, velocityLines) {
   if (!velocityLines || velocityLines.length === 0) return;
   ctx.save();
-  ctx.strokeStyle = 'rgba(30, 70, 105, 0.65)';
-  ctx.lineWidth = 3.4;
   ctx.lineCap = 'round';
   for (const line of velocityLines) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(sheetToScreenX(line.x1), sheetToScreenY(line.y1));
+    ctx.lineTo(sheetToScreenX(line.x2), sheetToScreenY(line.y2));
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(13, 148, 136, 0.9)';
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
     ctx.moveTo(sheetToScreenX(line.x1), sheetToScreenY(line.y1));
     ctx.lineTo(sheetToScreenX(line.x2), sheetToScreenY(line.y2));
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+// Takeout impact: expanding shockwave rings, a starburst of ice chips
+// and a white core flash. Effects carry their own age so a frozen
+// screenshot scene can pin one at peak drama.
+function drawImpactEffects(ctx, effects) {
+  if (!effects || effects.length === 0) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const effect of effects) {
+    const x = sheetToScreenX(effect.x);
+    const y = sheetToScreenY(effect.y);
+    const t = Math.min(1, effect.age / effect.life);
+    const power = effect.power || 1;
+    for (let ring = 0; ring < 3; ring += 1) {
+      const ringT = Math.max(0, Math.min(1, t * 1.35 - ring * 0.16));
+      if (ringT <= 0) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 12 + ringT * 92 * power, 0, Math.PI * 2);
+      ctx.strokeStyle = ring === 0
+        ? `rgba(255, 255, 255, ${0.85 * (1 - ringT)})`
+        : `rgba(94, 255, 205, ${0.55 * (1 - ringT)})`;
+      ctx.lineWidth = 5 - ring * 1.3;
+      ctx.stroke();
+    }
+    const rng = seededRandom(effect.seed || 7);
+    for (let chip = 0; chip < 34; chip += 1) {
+      const angle = rng() * Math.PI * 2;
+      const speed = (36 + rng() * 118) * power;
+      const distance = speed * t;
+      const cx = x + Math.cos(angle) * distance;
+      const cy = y + Math.sin(angle) * distance * 0.72 + t * t * 22;
+      const size = 1.4 + rng() * 3.4;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle + t * 5);
+      ctx.fillStyle = `rgba(225, 250, 255, ${0.95 * (1 - t)})`;
+      ctx.fillRect(-size, -size * 0.42, size * 2, size * 0.84);
+      ctx.restore();
+    }
+    const core = ctx.createRadialGradient(x, y, 0, x, y, 44 * power);
+    core.addColorStop(0, `rgba(255,255,255,${0.9 * (1 - t)})`);
+    core.addColorStop(0.45, `rgba(153, 246, 228,${0.45 * (1 - t)})`);
+    core.addColorStop(1, 'rgba(153, 246, 228, 0)');
+    ctx.beginPath();
+    ctx.arc(x, y, 44 * power, 0, Math.PI * 2);
+    ctx.fillStyle = core;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Brief cinematic freeze on a heavy hit: letterbox bars, a cool edge
+// vignette and a TAKEOUT stamp. Pure presentation; physics resumes
+// untouched a beat later.
+function drawFreezeFrame(ctx, view) {
+  ctx.save();
+  // Letterbox + vignette stay inside the ice sheet only, so the top
+  // scoreboard bar and bottom HUD are never cropped by the freeze.
+  ctx.beginPath();
+  ctx.rect(SHEET.x, SHEET.y, SHEET.width, SHEET.height);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(2, 10, 20, 0.88)';
+  ctx.fillRect(SHEET.x, SHEET.y + 24, SHEET.width, 6);
+  ctx.fillRect(SHEET.x, SHEET.y + SHEET.height - 30, SHEET.width, 6);
+  const vignette = ctx.createRadialGradient(640, 330, 320, 640, 330, 820);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(2, 24, 38, 0.55)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(SHEET.x, SHEET.y, SHEET.width, SHEET.height);
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 14;
+  drawText(ctx, view.freezeLabel || 'TAKEOUT', 420, 292, {
+    font: '900 62px system-ui, sans-serif',
+    align: 'center',
+    color: '#ffffff',
+  });
+  ctx.restore();
+  drawText(ctx, '— IMPACT —', 420, 334, {
+    font: '800 15px system-ui, sans-serif',
+    align: 'center',
+    color: '#5eead4',
+  });
   ctx.restore();
 }
 
@@ -642,21 +899,63 @@ export function drawStoneBody(ctx, x, y, radius, teamId, handleAngle, alpha = 1,
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
+  // Thick saturated team collar so red vs yellow reads at thumbnail
+  // size, with dark outlines and a soft drop shadow under the band.
+  const collarColor = teamId === 'red' ? '#e53935' : '#ffb300';
   ctx.beginPath();
-  ctx.arc(x, y, radius * 0.78, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(90, 120, 145, 0.45)';
-  ctx.lineWidth = 2;
+  ctx.arc(x, y + radius * 0.07, radius * 0.84, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(20, 35, 50, 0.45)';
+  ctx.lineWidth = radius * 0.34;
   ctx.stroke();
-
-  const rng = seededRandom(4000 + serial * 131);
-  ctx.fillStyle = 'rgba(80, 105, 125, 0.5)';
-  for (let i = 0; i < 9; i += 1) {
-    const angle = rng() * Math.PI * 2;
-    const distance = rng() * radius * 0.72;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.84, 0, Math.PI * 2);
+  ctx.strokeStyle = collarColor;
+  ctx.lineWidth = radius * 0.30;
+  ctx.stroke();
+  for (const edge of [0.99, 0.69]) {
     ctx.beginPath();
-    ctx.arc(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance, 1.3, 0, Math.PI * 2);
+    ctx.arc(x, y, radius * edge, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(25, 40, 55, 0.75)';
+    ctx.lineWidth = Math.max(1.4, radius * 0.07);
+    ctx.stroke();
+  }
+
+  // Aurora rim light on the upper edge plus a hard specular spark, so
+  // every stone reads as polished granite under arena lights.
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.97, Math.PI * 1.05, Math.PI * 1.85);
+  ctx.strokeStyle = 'rgba(94, 255, 205, 0.85)';
+  ctx.lineWidth = Math.max(1.6, radius * 0.11);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(
+    x - radius * 0.38, y - radius * 0.46,
+    radius * 0.30, radius * 0.16, -0.6, 0, Math.PI * 2,
+  );
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fill();
+
+  // Fine granite speckle, dense enough to hold up in the x2 close-up:
+  // dark and pale grains clipped inside the stone body.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.96, 0, Math.PI * 2);
+  ctx.clip();
+  const rng = seededRandom(4000 + serial * 131);
+  const grainCount = radius > 13 ? 64 : 26;
+  for (let i = 0; i < grainCount; i += 1) {
+    const angle = rng() * Math.PI * 2;
+    const distance = Math.sqrt(rng()) * radius * 0.9;
+    const grain = 0.5 + rng() * Math.max(0.7, radius * 0.055);
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance, grain, 0, Math.PI * 2);
+    ctx.fillStyle = rng() > 0.42
+      ? 'rgba(70, 95, 115, 0.55)'
+      : 'rgba(255, 255, 255, 0.65)';
     ctx.fill();
   }
+  ctx.restore();
 
   // Handle: two posts and a grip bar, rotated by the handle angle.
   ctx.translate(x, y);
@@ -677,6 +976,27 @@ export function drawStoneBody(ctx, x, y, radius, teamId, handleAngle, alpha = 1,
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
   ctx.lineWidth = 1;
   ctx.stroke();
+  // Polished metal sheen along the grip plus steel bolt caps on the
+  // posts, so the handle still reads as hardware at close-up scale.
+  const sheenGradient = ctx.createLinearGradient(0, -radius * 0.23, 0, radius * 0.05);
+  sheenGradient.addColorStop(0, 'rgba(255, 255, 255, 0.75)');
+  sheenGradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  roundedRectPath(ctx, -radius * 0.52, -radius * 0.20, radius * 1.04, radius * 0.17, radius * 0.08);
+  ctx.fillStyle = sheenGradient;
+  ctx.fill();
+  for (const offset of [-radius * 0.42, radius * 0.42]) {
+    const bolt = ctx.createRadialGradient(
+      offset - radius * 0.05, -radius * 0.05, 0,
+      offset, 0, radius * 0.13,
+    );
+    bolt.addColorStop(0, '#ffffff');
+    bolt.addColorStop(0.55, '#c7d3dd');
+    bolt.addColorStop(1, '#6d8296');
+    ctx.beginPath();
+    ctx.arc(offset, 0, radius * 0.11, 0, Math.PI * 2);
+    ctx.fillStyle = bolt;
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -734,6 +1054,27 @@ function drawHouseCloseUp(ctx, view) {
     font: '800 11px system-ui, sans-serif',
     color: PALETTE.accentGold,
   });
+  // Closest-stone distance per team, right side of the title bar
+  // (moved here from the removed floating magnifier).
+  const closestByTeam = {};
+  for (const stone of view.stones) {
+    if (stone.state === 'removed') continue;
+    const distance = Math.hypot(stone.x - ICE.houseCenterX, stone.y - ICE.centerY);
+    if (!closestByTeam[stone.team] || distance < closestByTeam[stone.team]) {
+      closestByTeam[stone.team] = distance;
+    }
+  }
+  const readout = ['red', 'yellow']
+    .filter((teamId) => closestByTeam[teamId] !== undefined)
+    .map((teamId) => `${TEAMS[teamId].displayName} ${Math.max(0, Math.round(closestByTeam[teamId] - ICE.stoneRadius))} cm`)
+    .join(' · ');
+  if (readout) {
+    drawText(ctx, readout, panel.x + panel.width - 14, panel.y + 16, {
+      font: '800 11px system-ui, sans-serif',
+      align: 'right',
+      color: '#5eead4',
+    });
+  }
 
   const viewWidth = 330;
   const viewHeight = 330;
